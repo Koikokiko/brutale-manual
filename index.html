@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Brutale — мануал</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+:root{--bg:#111;--c:#1c1c1e;--t:#f2f2f2;--m:#999;--a:#e0313a;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px -apple-system,sans-serif;padding:calc(12px + env(safe-area-inset-top)) 14px calc(80px + env(safe-area-inset-bottom))}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--c);padding-bottom:env(safe-area-inset-bottom);z-index:2}
+nav button{flex:1;background:none;border:0;color:var(--m);padding:16px 0}nav button.on{color:var(--a);font-weight:600}
+input,select,textarea,.b{width:100%;font-size:16px;padding:11px;border-radius:10px;border:1px solid #333;background:var(--c);color:var(--t);margin:0 0 8px}
+.b{display:block;text-align:center}.p{background:var(--a);border-color:var(--a)}
+.card{background:var(--c);border-radius:12px;padding:11px 13px;margin:0 0 8px}.m{color:var(--m);font-size:14px}
+.row{display:flex;justify-content:space-between;gap:10px}.row b{text-align:right}
+.bad{color:#ff6b6b}mark{background:#806000;color:#fff}h3{margin:16px 0 8px}
+#view{position:fixed;inset:0;background:var(--bg);z-index:3;display:none;flex-direction:column;padding-top:env(safe-area-inset-top)}
+#view header{display:flex;gap:6px;padding:6px}#view header button{margin:0}
+#wrap{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}#cv{display:block;width:100%}
+</style></head><body>
+<main id="man"></main><main id="spec" hidden></main><main id="log" hidden></main>
+<nav><button data-t="man" class="on">Мануал</button><button data-t="spec">Допуски</button><button data-t="log">Журнал</button></nav>
+<div id="view"><header><button class="b" id="close">Закрыть</button><button class="b" id="prev">‹</button><button class="b" id="pn"></button><button class="b" id="next">›</button><button class="b" id="zoom">×2</button></header><div id="wrap"><canvas id="cv"></canvas></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Не удалось сохранить: память браузера недоступна или заполнена')}};
+
+/* ---------- мануал ---------- */
+const TOC=[['Обозначения',3],['Таблицы планового ТО',4],['Инструменты в комплекте',13],['Масла и жидкости',14],['Уровень масла',15],['Доливка масла',16],['Охлаждающая жидкость',18],['Тормозные колодки',21],['Тормозная жидкость',22],['Жидкость сцепления (800)',24],['Шины и диски',25],['Приводная цепь',31],['Холостой ход',35],['Пары топлива',36],['Предохранители',37],['Ближний свет',41],['Дальний свет',43],['Лампа поворота (675)',44],['Стоп-сигнал',46],['Аккумулятор',47],['Мойка',49],['Длительный простой',51],['Диагностический разъём',52],['Двигатель не заводится',53],['Глохнет на ходу',55],['Перегрев',56],['Давление масла',57],['Не работает свет',58],['Сигнал и панель',59],['Обзор мотоцикла',60],['Характеристики',66],['Цвета кузова',75],['Цвета рамы',79]];
+let pdf=null,text=[],page=1,zoomed=false,task=null;
+const db=()=>new Promise((ok,no)=>{const r=indexedDB.open('brutale',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function idb(mode,fn){const d=await db();return new Promise((ok,no)=>{const t=d.transaction('f',mode),r=fn(t.objectStore('f'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+
+function drawMan(msg){
+  $('#man').innerHTML=(pdf?'':`<div class="card">Выберите PDF мануала. Он останется на этом телефоне и никуда не отправляется.</div><label class="b p">Выбрать PDF<input type="file" id="file" accept="application/pdf" hidden></label>`)
+  +(msg?`<div class="card">${esc(msg)}</div>`:'')+`<input id="q" type="search" placeholder="Поиск: цепь, F7, давление…"><div id="res"></div>`
+  +(pdf?`<label class="m">Заменить PDF<input type="file" id="file" accept="application/pdf" hidden></label>`:'');
+  $('#q').oninput=find;find();
+  $('#file').onchange=async e=>{const f=e.target.files[0];if(!f)return;const buf=await f.arrayBuffer();
+    if(await openPdf(buf.slice(0))){try{await idb('readwrite',s=>s.put(buf,'pdf'));navigator.storage?.persist?.()}catch(x){drawMan('PDF открыт, но сохранить его не удалось.')}}};
+}
+async function openPdf(buf){
+  if(!window.pdfjsLib){drawMan('Не загрузилась библиотека PDF. Нужен интернет.');return false}
+  pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  try{
+    drawMan('Читаю PDF…');
+    const d=await pdfjsLib.getDocument({data:buf,isEvalSupported:false}).promise,t=[];
+    for(let i=1;i<=d.numPages;i++){const c=await(await d.getPage(i)).getTextContent();t.push(c.items.map(x=>x.str+(x.hasEOL?' ':'')).join('').replace(/\s+/g,' '))}
+    pdf=d;text=t;drawMan();return true;
+  }catch(e){drawMan('Не получилось открыть этот файл.');return false}
+}
+const norm=s=>s.toLowerCase().replace(/ё/g,'е');
+function find(){
+  const q=norm($('#q').value.trim()),out=[];
+  if(q.length<2){$('#res').innerHTML=TOC.map(([n,p])=>`<div class="card row" data-p="${p}"><span>${n}</span><span class="m">${p}</span></div>`).join('');return}
+  TOC.filter(([n])=>norm(n).includes(q)).forEach(([n,p])=>out.push(`<div class="card" data-p="${p}"><b>${n}</b> · стр. ${p}</div>`));
+  text.forEach((s,i)=>{const k=norm(s).indexOf(q);if(k<0)return;const a=Math.max(0,k-40);
+    out.push(`<div class="card" data-p="${i+1}">Стр. ${i+1}<div class="m">…${esc(s.slice(a,k))}<mark>${esc(s.slice(k,k+q.length))}</mark>${esc(s.slice(k+q.length,k+q.length+60))}…</div></div>`)});
+  $('#res').innerHTML=out.join('')||`<div class="m">Ничего не найдено${pdf?'':' (для поиска по тексту выберите PDF)'}</div>`;
+}
+async function show(p){
+  if(!pdf){tab('man');alert('Сначала выберите PDF мануала');return}
+  page=Math.min(Math.max(p,1),pdf.numPages);$('#view').style.display='flex';$('#pn').textContent=page+' / '+pdf.numPages;
+  task?.cancel();const mine=page,pg=await pdf.getPage(page);if(mine!==page)return;
+  const v=pg.getViewport({scale:2000/pg.getViewport({scale:1}).width}),c=$('#cv');c.width=v.width;c.height=v.height;
+  task=pg.render({canvasContext:c.getContext('2d'),viewport:v});task.promise.catch(()=>{});$('#wrap').scrollTo(0,0);
+}
+$('#close').onclick=()=>$('#view').style.display='none';
+$('#prev').onclick=()=>show(page-1);$('#next').onclick=()=>show(page+1);
+$('#zoom').onclick=()=>{zoomed=!zoomed;$('#cv').style.width=zoomed?'200%':'100%';$('#zoom').textContent=zoomed?'×1':'×2'};
+document.addEventListener('click',e=>{const p=e.target.closest('[data-p]');if(p)show(+p.dataset.p)});
+
+/* ---------- допуски: [название, 675, 800, 800 RR, стр.] ; одно значение = для всех ---------- */
+const SPEC={
+'Шины':[['Давление перед, бар','2,5','2,4','2,4',71],['Давление зад, бар','2,8','2,5','2,5',71],['Для дальних поездок','можно +0,2 бар',26],['Размер перед','120/70 ZR17',71],['Размер зад','180/55 ZR17',71]],
+'Жидкости':[['Моторное масло','5W40, JASO MA2, API SN/SM',14],['Масло в картере','2,5 кг',67],['Тормоза и сцепление','DOT 4',14],['Антифриз','моноэтиленгликоль, без воды',14]],
+'Допуски':[['Цепь, размер X, мм','120','116','—',31],['Колодки, минимум','1 мм',21],['Холостой ход, об/мин','1350–1450','1250–1350','—',35],['Свеча','NGK CR9 EIB-9',68],['Зазор свечи','0,8–0,9 мм',68]],
+'Электрика':[['Ближний свет','H11B 55W',71],['Дальний свет','H3 55W',71],['Поворотники','HY6W 6W','LED','LED',71],['Стоп-сигнал','H21W 21W',71],['Аккумулятор','12 В, 8,6 А·ч',71]],
+'Предохранители (по схеме)':[['F1, F4–F6, F8','15 A',40],['F7','15 A по схеме, на фото 10 A: сверьте с крышкой блока',40],['F2, F3, F10','10 A',40],['F9','25 A',40],['Зарядный','40 A',38]],
+'Прочее':[['Бак / резерв','16,5 л / 4 л',67],['Гайка заднего колеса','головка 55 мм, резьба ЛЕВАЯ',29],['Звёзды перед/зад','16/43','16/41','16/41',68]]};
+function drawSpec(){
+  const m=get('model',1),mine=get('torq',[]);
+  $('#spec').innerHTML=`<select id="model">${['Brutale 675','Brutale 800','Brutale 800 RR'].map((n,i)=>`<option value="${i}" ${i==m?'selected':''}>${n}</option>`).join('')}</select>`
+  +Object.entries(SPEC).map(([g,r])=>`<h3>${g}</h3>`+r.map(x=>`<div class="card row" data-p="${x.at(-1)}"><span>${x[0]}</span><b>${x.length>3?x[1+ +m]:x[1]}</b></div>`).join('')).join('')
+  +`<h3>Мои моменты затяжки</h3><div class="card m">В этом мануале значений в Н·м нет. Вносите только из сервисного мануала или с наклейки на мотоцикле (ступица заднего колеса: на маятнике).</div>`
+  +mine.map((x,i)=>`<div class="card row"><span>${esc(x.n)}<div class="m">${esc(x.s)}</div></span><b>${esc(x.v)} Н·м</b><span data-dt="${i}" class="bad">✕</span></div>`).join('')
+  +`<input id="tn" placeholder="Узел"><input id="tv" inputmode="decimal" placeholder="Н·м"><input id="ts" placeholder="Откуда значение"><button class="b" id="tadd">Добавить</button>`;
+  $('#model').onchange=e=>{set('model',+e.target.value);drawSpec();drawLog()};
+  $('#tadd').onclick=()=>{const n=$('#tn').value.trim(),v=$('#tv').value.trim();if(!n||!v)return alert('Заполните узел и значение');set('torq',[...mine,{n,v,s:$('#ts').value.trim()}]);drawSpec()};
+  document.querySelectorAll('[data-dt]').forEach(b=>b.onclick=()=>{if(confirm('Удалить?')){mine.splice(b.dataset.dt,1);set('torq',mine);drawSpec()}});
+}
+
+/* ---------- журнал ---------- */
+// вид: [название, интервал км, интервал месяцев]
+const KIND={to:['Плановое ТО (талон)',15000,12],chain:['Смазка цепи',1000,0],pads:['Проверка колодок',1000,0],coolant:['Замена антифриза',0,24],fluid:['Замена жидкости тормозов/сцепления',0,24],fuel:['Замена топливопроводов',0,36],other:['Другое',0,0]};
+const addM=(d,n)=>{const [y,m,day]=d.split('-').map(Number),last=new Date(Date.UTC(y,m-1+n+1,0)).getUTCDate();return new Date(Date.UTC(y,m-1+n,Math.min(day,last))).toISOString().slice(0,10)};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const ru=d=>d.split('-').reverse().join('.');
+function drawLog(){
+  const rec=get('log',[]).sort((a,b)=>b.d.localeCompare(a.d)||b.km-a.km),odo=Math.max(get('odo',0),...rec.map(r=>r.km));
+  const due=Object.entries(KIND).filter(([k])=>k!='other').map(([k,[n,ik,im]])=>{
+    const l=rec.find(r=>r.k==k);if(!l)return`<div class="card">${n}<div class="m">нет записей</div></div>`;
+    const km=ik?(k=='to'?(l.km<8000?15000:(Math.floor((l.km+7500)/15000)+1)*15000):l.km+ik):0,dt=im?addM(l.d,im):'';
+    const late=(km&&odo>=km)||(dt&&today()>=dt);
+    const extra=k=='to'?`<div class="m">Состав работ смотрите в таблице ТО, стр. 6–12.</div>`:'';
+    return`<div class="card">${n}<div class="${late?'bad':'m'}">${late?'Пора: ':'Следующее: '}${[km&&km+' км',dt&&ru(dt)].filter(Boolean).join(' или ')}</div>${extra}</div>`}).join('');
+  $('#log').innerHTML=`<label class="m">Текущий пробег, км<input id="odo" inputmode="numeric" value="${odo||''}"></label>${due}
+  <h3>Новая запись</h3><select id="k">${Object.entries(KIND).map(([k,v])=>`<option value="${k}">${v[0]}</option>`).join('')}</select>
+  <input id="d" type="date" value="${today()}"><input id="km" inputmode="numeric" placeholder="Пробег, км"><textarea id="note" placeholder="Что сделано, запчасти, цена"></textarea><button class="b p" id="add">Сохранить</button>
+  <h3>История</h3>${rec.map(r=>`<div class="card"><div class="row"><span>${ru(r.d)} · ${r.km} км</span><span class="bad" data-dl="${r.id}">✕</span></div><b>${KIND[r.k][0]}</b><div class="m">${esc(r.note)}</div></div>`).join('')||'<div class="m">Пока пусто</div>'}
+  <h3>Резервная копия</h3><button class="b" id="exp">Сохранить копию</button><label class="b">Восстановить из копии<input type="file" id="imp" accept=".json,application/json" hidden></label>`;
+  $('#odo').onchange=e=>{set('odo',parseInt(e.target.value)||0);drawLog()};
+  $('#add').onclick=()=>{const km=$('#km').value.trim(),d=$('#d').value;if(!d||!/^\d+$/.test(km))return alert('Укажите дату и пробег цифрами');set('log',[...rec,{id:Date.now(),k:$('#k').value,d,km:+km,note:$('#note').value.trim()}]);drawLog()};
+  document.querySelectorAll('[data-dl]').forEach(b=>b.onclick=()=>{if(confirm('Удалить запись?')){set('log',rec.filter(r=>r.id!=b.dataset.dl));drawLog()}});
+  $('#exp').onclick=async()=>{const f=new File([JSON.stringify({log:get('log',[]),torq:get('torq',[]),odo:get('odo',0)})],'brutale-'+today()+'.json',{type:'application/json'});
+    if(navigator.canShare?.({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});
+    const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()};
+  $('#imp').onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(j.log)||!j.log.every(r=>KIND[r.k]&&/^\d{4}-\d\d-\d\d$/.test(r.d)&&Number.isInteger(r.km)&&Number.isInteger(r.id)))throw 0;
+    if(!confirm('Заменить текущие записи копией?'))return;set('log',j.log);set('torq',Array.isArray(j.torq)?j.torq:[]);set('odo',+j.odo||0);drawLog();drawSpec()}catch(x){alert('Это не файл копии')}};
+}
+function tab(t){document.querySelectorAll('main').forEach(m=>m.hidden=m.id!=t);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t==t))}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+drawMan();drawSpec();drawLog();
+idb('readonly',s=>s.get('pdf')).then(b=>b&&openPdf(b)).catch(()=>{});
+</script></body></html>
